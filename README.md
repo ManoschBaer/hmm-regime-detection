@@ -29,22 +29,23 @@ For period > 1 (e.g. 15-minute bars built from 1-minute bars), bars are downsamp
 
 ### Features
 
-- `1_period_return`: log return, r_t = ln(C_t / C_{t-1}).
-- `vol_raw`: Garman-Klass volatility for minute bars:
-            gk_var = 0.5 * ln(H/L)^2 - (2ln2 - 1) * ln(C/O)^2, clipped at 0, then smoothed with an EWMA with decay λ = 0.94.
-           Yang-Zhang volatility for daily bars:
-            overnight = ln(O_t / C_{t-1})^2
-            oc        = ln(C_t / O_t)^2
-            rs        = ln(H/O) * ln(H/C) + ln(L/O) * ln(L/C)      (clipped at 0)
-            k = 0.34 / (1.34 + (n̄+1)/(n̄-1)),   n̄ = (1+λ)/(1-λ)
-            YZ = overnight + k*oc + (1-k)*rs,   vol_raw = sqrt(EWMA(YZ))
+- `1_period_return`: log return, $r_t = ln(C_t / C_{t-1})$, with $C_t$ the closing price at time $t$.
+- `vol_raw`: \
+            Garman-Klass volatility for minute bars: \
+            - gk_var = $0.5 * ln(H/L)^2 - (2ln2 - 1) * ln(C/O)^2$, clipped at 0, then smoothed with an EWMA with decay $\lambda = 0.94$. \
+            Yang-Zhang volatility for daily bars: \
+            - overnight = $\ln(O_t / C_{t-1})^2$ \
+            - oc        = $\ln(C_t / O_t)^2$ \
+            - rs        = $\ln(H/O) \cdot \ln(H/C) + \ln(L/O) \cdot \ln(L/C)$      (clipped at 0) \
+            - k = $0.34 / (1.34 + (\bar{n}+1)/(\bar{n}-1))$,   $\bar{n} = (1+\lambda)/(1-\lambda)$ \
+            - YZ = overnight $+ k\cdot oc + (1-k) \cdot rs$, smoothed with an EWMA with decay $\lambda = 0.94$.
 - The overnight gap share overnight / YZ (clipped to [0,1]) is kept as a day-level feature.
 - `rel_volume` (minute bars only): time-of-day (tod) normalized volume, see below.
 
 All features are causal.
 
 Given a train period (everything before `train_end`) and a test window (everything between `test_start` and `test_end`), features are normalized and transformed as follows:
-- tod bucket normalization (minute data only): volume and volitality (vol) depend strongly on time of day (U-shape). Each feature is ratio-normalized by the train-set median of the same tod bucket: e.g. rel_vol = ln(vol / median_train(vol | tod)). To preserve causality train medians are applied to both train and test.
+- tod bucket normalization (minute data only): volume and volitality (vol) depend strongly on time of day (U-shape). Each feature is ratio-normalized by the train-set median of the same tod bucket: e.g. `rel_vol` = ln(vol / median_train(vol | tod)). To preserve causality train medians are applied to both train and test.
 - Winsorization: each feature is clipped to the train set's [0.001, 0.999] quantiles, applied to both train and test. This reduces the influence of single extreme bars on HMM fits.
 - z-scoring: NormalScaler computes mean/std on train only and standardizes both sets. The scaler is stored in WindowData to unscale model parameters back to real units.
 - Sequence splitting: the data arrays are cut into one sequence per trading day, so the HMM never fits transitions across trading days.
@@ -52,7 +53,7 @@ Given a train period (everything before `train_end`) and a test window (everythi
 WindowData is a dataclass storing: the train/test date boundaries, z-score normalization class, the winsorization quantiles, `X_train`/`X_test` (lists of arrays used directly for HMM fitting), raw test returns (unwinsorized, unscaled), and the test bars as DataFrames (containing all features, not just training ones).
 
 ## 2. gs_analysis.py
-Contains Walk-forward fitting, model selection, and diagnostics; this file answers "do the states mean anything and how stable are they?"; it is more a quality analysis rather than a financial analysis of the HMM. A Gaussian emission HMM with K hidden states (pomegranate DenseHMM, normally distributed emissions with diagonal or full covariance) is fitted per walk-forward window with random initialization, up to 200 EM iterations. `grid_search` fits models over $`covariance_type` \in {diag, full}$, $K \in [3, 6]$, and 10 seeds and selects the lowest BIC. Fits are rejected if the BIC is non-finite or if any covariance has an eigenvalue < 1e-8 (numerically singular matrix). Failed fits are counted and reported. WalkForward slides over the data with `train_months` of history per window and a 1-month (minute) or 3-month (day) test step, re-running the grid search every window. Per window it saves BIC/K/seed/covariance diagonality, computed diagnostics and a summary.
+Contains Walk-forward fitting, model selection, and diagnostics; this file answers "do the states mean anything and how stable are they?"; it is more a quality analysis rather than a financial analysis of the HMM. A Gaussian emission HMM with K hidden states (pomegranate DenseHMM, normally distributed emissions with diagonal or full covariance) is fitted per walk-forward window with random initialization, up to 200 EM iterations. `grid_search` fits models over `covariance_type` $\in$ (`diag`, `full`), `K` $\in [3, 6]$, and 10 seeds and selects the lowest BIC. Fits are rejected if the BIC is non-finite or if any covariance has an eigenvalue < 1e-8 (numerically singular matrix). Failed fits are counted and reported. WalkForward slides over the data with `train_months` of history per window and a 1-month (minute) or 3-month (day) test step, re-running the grid search every window. Per window it saves BIC/K/seed/covariance diagonality, computed diagnostics and a summary.
 
 ### Diagnostics (per window, per HMM)
 
@@ -61,27 +62,27 @@ For each fitted model, Diagnostics computes the state parameters, the posterior 
 - Posterior confidence & entropy: distribution of $max_k \gamma_t(k)$ and of the posterior entropy $-\Sigma_k \gamma_t(k) \ln \gamma_t(k)$ (max uncertainty equals ln K), grouped by state. Low entropy / high max-probability means the model is decisive about the state.
 - Occupancy by time: mean and std of posterior per state per tod (minute data) or per date (day data). This reveals tod dependency of states.
 - KL divergence matrix: symmetric KL between each pair of Gaussian emissions,
-    $KL(i||j) = \tfrac{1}{2} [ \tr(\Sigma_i^{-1} \Sigma_j) + (\mu_i-\mu_j)^{T} \Sigma_i^{-1} (\mu_i-\mu_j) - d + \ln|\Sigma_j|/|\Sigma_i| ]$ # ^{-1} indicate inverses
+    $KL(i||j) = \tfrac{1}{2} [ \mathrm{Tr}(\Sigma_i^{-1} \Sigma_j) + (\mu_i-\mu_j)^{T} \Sigma_i^{-1} (\mu_i-\mu_j) - d + \ln|\Sigma_j|/|\Sigma_i| ]$
 reports matrices that are both unaveraged and averaged over both directions, and a matrix that weights each pair by the stationary occupancy $\pi_i \, \pi_j$, with $\pi$ the stationary distribution of the transition matrix (eigenvector of $A^T$ for eigenvalue 1). Used to check whether states are actually distinct and actually visited.
-- Run lengths: median/mean/p90 Viterbi persistance time per state versus prediction $E[run] = \frac{1}{(1 - A_ss)}$, with $A_ss$ the same-state transition probability. Mismatch flags a state that is visited in burst-lengths not represented by the transition matrix.
+- Run lengths: median/mean/p90 Viterbi persistance time per state versus prediction $E[run] = \frac{1}{(1 - A_{ss})}$, with $A_{ss}$ the same-state transition probability. Mismatch flags a state that is visited in burst-lengths not represented by the transition matrix.
 - Forward label checks: compares each state's fitted $(\mu, \sigma)$ (unscaled) with the forward mean and vol of returns realized after H bars starting from a bar with that state.
 - OOS log-likelihood per bar: out-of-sample log-likelihood.
-- Refit stability (stability_vs_model): Pearson correlation between consecutive windows' posteriors after canonically sorting states by vol. NaN when K changed between windows. This quantifies the label-switching and fit-stability across refits.
+- Refit stability (`stability_vs_model`): Pearson correlation between consecutive windows' posteriors after canonically sorting states by vol. NaN when `K` changed between windows. This quantifies the label-switching and fit-stability across refits.
 
 ## Backtest.py
 Vectorized backtest of the two-layer HMM trading rule. All entry/exit logic is event-based (1 = enter, 0 = exit, NaN = hold), position sizing can be attached per entry. Position sizing is completed using `pd.Series.ffill()`
 
 ### Strategy layers:
-- Signal: MACD cross-over (fast 12 / slow 26 / signal 9) direction on n-minute bars: long while MACD > signal line, flat otherwise. A mean-reversion arm (z-score entry/exit) is created for later implementation. The day is always closed flat.
-- Daily regime layer (day_veto): a daily-bar HMM classifies each day. States are labeled from their efficiency ratio $ER = |\Sigma r| / \Sigma |r|$ on the calibration window: trending states (ER ≥ eff_hi) allow cross-over entries, choppy states veto them. The next day's state is predicted with the transition matrix: $predicted_t+1 = argmax(\gamma_t A)$, so entries on day t+1 only rely on information of day t.
-- Risk / sizing layer: on every entry, position size is $min(day vol-target size, intraday risk-based size)$, capped at max_position (2x):
-    - Vol targeting via the daily layer: state-conditional daily vol ($\sigma_d$ = median EWMA Yang-Zhang vol of the day-state) gives $size_vol = target_ann_vol / (\sigma_d \sqrt(252))$.
-    - Risk-based sizing via the intraday layer: the minute HMMs current state determines bar vol $\sigma_m$ and expected trade length $h$, $stop_pct = k \cdot \sigma_m \cdot \sqrt(h)$ ($k = 2.5$),  $size_risk = risk_per_trade / stop_pct$. $h$ is the median trade duration of the plain crossover on the calibration (test) window. It uses a shrinkage chain to account for states with not enough trades in the calibration window.
-- Early stopping: hard stop set at entry * (1 - stop_pct) (entries fill at 2-min's open after detecting an entry signal). Stops are compared against the next period's high/low (high_2min_shift/low_2min_shift), so no same-bar look-ahead; after a stop the position is closed until the signal itself fires a new entry.
+- Signal: MACD co (fast 12 / slow 26 / signal 9) direction on n-minute bars: long while MACD > signal line, flat otherwise. A mr arm (z-score entry/exit) is created for later implementation. The day is always closed flat.
+- Daily regime layer (day_veto): a daily-bar HMM classifies each day. States are labeled from their efficiency ratio $ER = |\Sigma r| / \Sigma |r|$ on the calibration window: trending states (ER ≥ eff_hi) allow co entries, choppy states veto them. The next day's state is predicted with the transition matrix: $predicted_{t+1}  = \argmax(\gamma_t A)$, so entries on day t+1 only rely on information of day t.
+- Risk / sizing layer: on every entry, position size is min(day vol-target size, intraday risk-based size), capped at max_position (2x):
+    - Vol targeting via the daily layer: state-conditional daily vol ($\sigma_d$ = median EWMA Yang-Zhang vol of the day-state) gives `size_vol` = `target_ann_vol` / $(\sigma_d \sqrt(252))$.
+    - Risk-based sizing via the intraday layer: the minute HMMs current state determines bar vol $\sigma_m$ and expected trade length $h$, `stop_pct` = $k \cdot \sigma_m \cdot \sqrt(h)$ ($k = 2.5$),  `size_risk` = `risk_per_trade` / `stop_pct`. $h$ is the median trade duration of the plain co on the calibration (test) window. It uses a shrinkage chain to account for states with not enough trades in the calibration window.
+- Early stopping: hard stop set at `entry` * (1 - `stop_pct`) (entries fill at 2-min's open after detecting an entry signal). Stops are compared against the next period's high/low (`high_2min_shift`/`low_2min_shift`), so no same-bar look-ahead; after a stop the position is closed until the signal itself fires a new entry.
 
 ### Fitting & calibration
 
-HMM.fit splits each 4-week backtest cycle into a calibration window and a backtest window, both normalized with the same train-set statistics. HMM models are stored on disk (.pt with .pkl fallback) to speed up future reruns; otherwise BIC grid search runs (same criterion as in gs_analysis.py).
+HMM.fit splits each 4-week backtest cycle into a calibration window and a backtest window, both normalized with the same train-set statistics. HMM models are stored on disk (.pt with .pkl fallback) to speed up future reruns; otherwise BIC grid search runs (same criterion as in `gs_analysis.py`).
 
 Posteriors and states assignment computation in the backtest is causal. `_forward_filter` uses pomegranate to evaluate the emission log-probabilities of each observation under each state, and then applies the forward algorithm explicitly using the model's transition probabilities:
     $\alpha_t(j) = [\Sigma_i \alpha_{t-1}(i) A_{ij}] \cdot \mathcal(N)(x_t; \mu_j, \Sigma_j)$
@@ -90,13 +91,13 @@ returning filtered probabilities $P(z_t | x_1..x_t)$, so the trader at bar t is 
 ### Execution & accounting
 
 - Costs: commission + slippage per side (CostModel, default 1 + 2 = 3 bps), charged on position changes (entries/exits).
-- Returns are computed on `open_1min_shift` (signal at bar close, fill one minute later); $return = pos \cdot ret - |\delta pos| \cdot cost_fraction$.
+- Returns are computed on `open_1min_shift` (signal at bar close, fill one minute later); $return = pos \cdot ret - |\delta pos| \cdot cost\_fraction$.
 - Metrics: annualized Sharpe, total return, max drawdown.
 - A trade log per experiment records entry/exit times, day state, minute state, bars held.
 
 ### Experiments
 
-The experiments dict is a combination of each factor turned on/off: daily veto, daily vol-targeting, intraday (stop + risk) sizing, and early stopping, running from pure crossover to full_model. `BackTest.run` loops over 4-week walk-forward windows between d_start and d_final, refitting and calibrating the day and intraday HMMs each cycle. The `__main__` block runs the full experiment grid per ticker with multiprocessing.
+The experiments dict is a combination of each factor turned on/off: daily veto, daily vol-targeting, intraday (stop + risk) sizing, and early stopping, running from pure co to full_model. `BackTest.run` loops over 4-week walk-forward windows between `d_start` and `d_final`, refitting and calibrating the day and intraday HMMs each cycle. The `__main__` block runs the full experiment grid per ticker with multiprocessing.
 
 ## To do
 
